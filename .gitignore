@@ -1,0 +1,6 @@
+/target
+.claude/
+.env
+download/
+esempi_download/
+download_bytes/
