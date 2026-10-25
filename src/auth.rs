@@ -14,7 +14,7 @@ use crate::error::ArgoError;
 pub(crate) const BASE_URL: &str = "https://www.portaleargo.it";
 pub(crate) const AUTH_URL: &str = "https://auth.portaleargo.it";
 pub(crate) const CLIENT_ID: &str = "72fd6dea-d0ab-4bb9-8eaa-3ac24c84886c";
-pub(crate) const DEFAULT_CLIENT_VERSION: &str = "1.29.2";
+pub(crate) const DEFAULT_CLIENT_VERSION: &str = "1.40.0";
 pub(crate) const REDIRECT_URI: &str = "it.argosoft.didup.famiglia.new://login-callback";
 
 /// Sessione autenticata verso il portale Argo DidUp.
