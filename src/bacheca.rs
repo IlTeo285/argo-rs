@@ -76,7 +76,7 @@ impl ArgoSession {
     async fn resolve_allegato_url(&self, allegato: &Allegato) -> Result<String, ArgoError> {
         let body = serde_json::json!({ "uid": allegato.pk });
         let value = self
-            .api_request("downloadallegatobacheca", Some(body))
+            .api_request("famiglia/downloadallegatobacheca", Some(body))
             .await?;
         value
             .get("url")

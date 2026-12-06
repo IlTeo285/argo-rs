@@ -14,7 +14,10 @@ use crate::error::ArgoError;
 pub(crate) const BASE_URL: &str = "https://www.portaleargo.it";
 pub(crate) const AUTH_URL: &str = "https://auth.portaleargo.it";
 pub(crate) const CLIENT_ID: &str = "72fd6dea-d0ab-4bb9-8eaa-3ac24c84886c";
-pub(crate) const DEFAULT_CLIENT_VERSION: &str = "1.40.0";
+/// Base dell'API Famiglia usata dall'app attuale. La vecchia
+/// `/appfamiglia/api/rest/` risponde 503 da novembre 2026.
+pub(crate) const FAMIGLIA_API_URL: &str = "https://didattica.portaleargo.it/famiglia/api";
+pub(crate) const DEFAULT_CLIENT_VERSION: &str = "4.1.0";
 pub(crate) const REDIRECT_URI: &str = "it.argosoft.didup.famiglia.new://login-callback";
 
 /// Sessione autenticata verso il portale Argo DidUp.
@@ -37,7 +40,7 @@ pub struct Session {
     pub pk_scheda: String,
     /// `anno.dataInizio` del profilo, usato come default per il fetch della bacheca
     pub data_inizio_anno: String,
-    /// `loginData.username`, richiesto nel body della chiamata di refresh-token
+    /// `loginData.username` restituito dalla chiamata `login`
     pub username: String,
     /// `loginData.opzioni` (chiave/valore), richiesto nel body di `dashboard/dashboard`
     pub opzioni: serde_json::Value,
@@ -243,46 +246,23 @@ pub(crate) async fn get_token(
     })
 }
 
-/// Rinnova il token usando il refresh token, tramite l'API famiglia (non oauth2/token).
+/// Rinnova l'access token con il grant OAuth2 `refresh_token` standard.
+/// Il vecchio endpoint `/appfamiglia/api/rest/auth/refresh-token` è stato
+/// dismesso insieme al resto dell'API `/appfamiglia` (novembre 2026).
 pub(crate) async fn refresh_token(
     http: &reqwest::Client,
     session: &Session,
-    version: &str,
 ) -> Result<TokenResponse, ArgoError> {
     let now = Utc::now();
-    let scopes: String = session
-        .scope
-        .split(' ')
-        .collect::<Vec<_>>()
-        .join(", ");
-    let body = serde_json::json!({
-        "r-token": session.refresh_token,
-        "client-id": CLIENT_ID,
-        "scopes": format!("[{scopes}]"),
-        "old-bearer": session.access_token,
-        "primo-accesso": "false",
-        "ripeti-login": "false",
-        "exp-bearer": format_date(session.expire_date),
-        "ts-app": format_date(now),
-        "proc": "initState_global_random_12345",
-        "username": session.username,
-    });
-
     let res = http
-        .post(format!("{BASE_URL}/appfamiglia/api/rest/auth/refresh-token"))
-        .header("accept", "application/json")
-        .header("argo-client-version", version)
-        .header("authorization", format!("Bearer {}", session.access_token))
-        .header("x-auth-token", &session.auth_token)
-        .header("x-cod-min", &session.cod_min)
-        .json(&body)
+        .post(format!("{AUTH_URL}/oauth2/token"))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", session.refresh_token.as_str()),
+            ("client_id", CLIENT_ID),
+        ])
         .send()
         .await?;
-
-    if res.status() == reqwest::StatusCode::GONE {
-        return Err(ArgoError::ClientVersionOutdated);
-    }
-
     let data: serde_json::Value = res.json().await?;
     if let Some(err) = data.get("error").and_then(|v| v.as_str()) {
         let desc = data
@@ -293,7 +273,12 @@ pub(crate) async fn refresh_token(
     }
 
     let access_token = field_str(&data, "access_token")?;
-    let refresh_token = field_str(&data, "refresh_token")?;
+    let optional = |key: &str, fallback: &str| {
+        data.get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or(fallback)
+            .to_string()
+    };
     let expires_in = data
         .get("expires_in")
         .and_then(|v| v.as_i64())
@@ -301,10 +286,10 @@ pub(crate) async fn refresh_token(
 
     Ok(TokenResponse {
         access_token,
-        refresh_token,
-        id_token: session.id_token.clone(),
-        scope: session.scope.clone(),
-        token_type: session.token_type.clone(),
+        refresh_token: optional("refresh_token", &session.refresh_token),
+        id_token: optional("id_token", &session.id_token),
+        scope: optional("scope", &session.scope),
+        token_type: optional("token_type", &session.token_type),
         expire_date: now + chrono::Duration::seconds(expires_in),
     })
 }

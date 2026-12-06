@@ -7,8 +7,8 @@ pub use bacheca::{Allegato, Notice};
 pub use error::ArgoError;
 
 use auth::{
-    field_str, format_date, get_code, get_token, opzioni_to_object, random_string, refresh_token,
-    BASE_URL, DEFAULT_CLIENT_VERSION,
+    field_str, format_date, get_code, get_token, opzioni_to_object, refresh_token,
+    DEFAULT_CLIENT_VERSION, FAMIGLIA_API_URL,
 };
 use serde_json::Value;
 use tokio::sync::RwLock;
@@ -47,11 +47,7 @@ impl ArgoSession {
         let (code, code_verifier) = get_code(school_code, username, password).await?;
         let token = get_token(&http, &code, &code_verifier).await?;
 
-        let login_body = serde_json::json!({
-            "lista-opzioni-notifiche": "{}",
-            "lista-x-auth-token": "[]",
-            "clientID": random_string(163),
-        });
+        let login_body = serde_json::json!({});
         let login_res = raw_request(
             &http,
             "login",
@@ -153,7 +149,7 @@ impl ArgoSession {
         if !guard.is_expired() {
             return Ok(());
         }
-        let refreshed = match refresh_token(&self.http, &guard, &self.version).await {
+        let refreshed = match refresh_token(&self.http, &guard).await {
             Ok(r) => r,
             Err(ArgoError::Auth(msg))
                 if msg.to_lowercase().contains("invalid_grant")
@@ -209,9 +205,10 @@ async fn raw_request(
         reqwest::Method::GET
     };
     let mut req = http
-        .request(method, format!("{BASE_URL}/appfamiglia/api/rest/{path}"))
+        .request(method, format!("{FAMIGLIA_API_URL}/{path}"))
         .header("accept", "application/json")
         .header("argo-client-version", version)
+        .header("os-type", "WEB")
         .header("authorization", format!("Bearer {bearer}"));
     for (key, value) in extra_headers {
         req = req.header(*key, *value);
@@ -229,6 +226,7 @@ async fn raw_request(
     if !success {
         let msg = value
             .get("msg")
+            .or_else(|| value.get("message"))
             .and_then(|v| v.as_str())
             .unwrap_or("errore sconosciuto")
             .to_string();
