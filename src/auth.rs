@@ -100,6 +100,19 @@ fn location_header(response: &reqwest::Response) -> Result<String, ArgoError> {
         .ok_or_else(|| ArgoError::Auth("redirect senza header Location".to_string()))
 }
 
+/// Da novembre 2026 Argo chiude il consenso con una pagina HTML 200
+/// ("Accesso completato") invece di un redirect: il prossimo URL sta nel
+/// link `<a ... href="..." data-auth-app-redirect>`.
+fn app_redirect_link(html: &str) -> Option<String> {
+    let marker = html.find("data-auth-app-redirect")?;
+    let tag_start = html[..marker].rfind("<a")?;
+    let tag_end = marker + html[marker..].find('>')?;
+    let tag = &html[tag_start..tag_end];
+    let href_start = tag.find("href=\"")? + "href=\"".len();
+    let href_len = tag[href_start..].find('"')?;
+    Some(tag[href_start..href_start + href_len].replace("&amp;", "&"))
+}
+
 /// Esegue l'intero flusso OAuth2/PKCE fino ad ottenere il codice di autorizzazione.
 ///
 /// Le due richieste hanno bisogno di policy di redirect diverse (mirror
@@ -160,7 +173,22 @@ pub(crate) async fn get_code(
         ])
         .send()
         .await?;
-    let location = location_header(&res)?;
+    let location = match location_header(&res) {
+        Ok(location) => location,
+        // Nuovo flusso: pagina "Accesso completato" con link verso l'app.
+        Err(_) if res.status().is_success() => {
+            let html = res.text().await?;
+            let link = app_redirect_link(&html).ok_or_else(|| {
+                ArgoError::Auth(
+                    "pagina di login senza link di ritorno all'app (credenziali errate o flusso cambiato)"
+                        .to_string(),
+                )
+            })?;
+            let res = follow_redirect_http.get(&link).send().await?;
+            location_header(&res)?
+        }
+        Err(e) => return Err(e),
+    };
     let code = extract_query_param(&location, "code").ok_or_else(|| {
         ArgoError::Auth("credenziali non valide o codice di autorizzazione mancante".to_string())
     })?;
@@ -337,6 +365,15 @@ fn urlencoding_encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estrae_link_continua_dalla_pagina_di_consenso() {
+        let html = r#"<a class="auth-button btn" href="https://auth.portaleargo.it/oauth2/auth?client_id=x&amp;consent_verifier=y" data-auth-app-redirect rel="noopener">Continua</a>"#;
+        assert_eq!(
+            app_redirect_link(html).as_deref(),
+            Some("https://auth.portaleargo.it/oauth2/auth?client_id=x&consent_verifier=y")
+        );
+    }
 
     #[test]
     fn parses_date_only_and_date_time_strings() {
